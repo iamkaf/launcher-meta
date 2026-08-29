@@ -228,16 +228,22 @@ async fn dependency_for_minecraft(
     config: &UpstreamConfig,
 ) -> DependencyItem {
     match id {
-        "forge" => loader_dependency(
-            "forge",
-            "loader",
-            resolve_forge_loader(minecraft, config).await,
-        ),
-        "neoforge" => loader_dependency(
-            "neoforge",
-            "loader",
-            resolve_neoforge_loader(minecraft, config).await,
-        ),
+        "forge" => {
+            loader_dependency_with_changelog(
+                "forge",
+                resolve_forge_loader(minecraft, config).await,
+                config,
+            )
+            .await
+        }
+        "neoforge" => {
+            loader_dependency_with_changelog(
+                "neoforge",
+                resolve_neoforge_loader(minecraft, config).await,
+                config,
+            )
+            .await
+        }
         "fabric-loader" => loader_dependency(
             "fabric-loader",
             "loader",
@@ -308,8 +314,104 @@ fn loader_dependency(id: &str, kind: &str, loader: LoaderItem) -> DependencyItem
         loader_versions,
         coordinates: loader.maven,
         source: loader.source,
+        changelog: None,
         error: loader.error,
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn loader_dependency_with_changelog(
+    id: &str,
+    loader: LoaderItem,
+    config: &UpstreamConfig,
+) -> DependencyItem {
+    let mut dependency = loader_dependency(id, "loader", loader);
+    let Some(version) = dependency.version.as_deref() else {
+        return dependency;
+    };
+
+    let (url, entry_version) = match id {
+        "forge" => {
+            let entry_version = version
+                .split_once('-')
+                .map(|(_, forge_version)| forge_version)
+                .unwrap_or(version);
+            (
+                format!(
+                    "https://maven.minecraftforge.net/net/minecraftforge/forge/{version}/forge-{version}-changelog.txt"
+                ),
+                entry_version,
+            )
+        }
+        "neoforge" => {
+            let artifact = if dependency
+                .coordinates
+                .as_deref()
+                .is_some_and(|coordinates| coordinates.starts_with("net.neoforged:forge:"))
+            {
+                "forge"
+            } else {
+                "neoforge"
+            };
+            let entry_version = if artifact == "forge" {
+                version
+                    .split_once('-')
+                    .map(|(_, forge_version)| forge_version)
+                    .unwrap_or(version)
+            } else {
+                version
+            };
+            (
+                format!(
+                    "https://maven.neoforged.net/releases/net/neoforged/{artifact}/{version}/{artifact}-{version}-changelog.txt"
+                ),
+                entry_version,
+            )
+        }
+        _ => return dependency,
+    };
+
+    dependency.changelog = fetch_text(&url, config)
+        .await
+        .ok()
+        .and_then(|body| changelog_entry(&body, entry_version));
+    dependency
+}
+
+pub fn changelog_entry(changelog: &str, version: &str) -> Option<String> {
+    let plain_marker = format!("- {version}");
+    let code_marker = format!("- `{version}`");
+    let mut lines = changelog.lines();
+
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let rest = [plain_marker.as_str(), code_marker.as_str()]
+            .into_iter()
+            .find_map(|marker| {
+                trimmed
+                    .strip_prefix(marker)
+                    .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            });
+        let Some(rest) = rest else {
+            continue;
+        };
+
+        let mut entry = vec![rest.trim().to_string()];
+        for continuation in lines {
+            let continuation = continuation.trim();
+            if continuation.starts_with("- ") {
+                break;
+            }
+            if continuation.is_empty() || continuation.starts_with("Co-authored-by:") {
+                continue;
+            }
+            entry.push(continuation.to_string());
+        }
+        let entry = entry.join("\n").trim().to_string();
+        return (!entry.is_empty()).then_some(entry);
+    }
+
+    None
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -323,6 +425,7 @@ async fn resolve_parchment(minecraft: &str, config: &UpstreamConfig) -> Dependen
             loader_versions: LoaderVersions::default(),
             coordinates: None,
             source: "https://maven.parchmentmc.org/".to_string(),
+            changelog: None,
             error: None,
         };
     }
@@ -348,6 +451,7 @@ async fn resolve_parchment(minecraft: &str, config: &UpstreamConfig) -> Dependen
             loader_versions: LoaderVersions::default(),
             coordinates: None,
             source: url,
+            changelog: None,
             error: None,
         };
     }
@@ -415,6 +519,7 @@ async fn resolve_prefixed_maven(
                     version: Some(version),
                     loader_versions: LoaderVersions::default(),
                     source: source.to_string(),
+                    changelog: None,
                     error: None,
                 },
                 None => dependency_error(id, kind, source, "no matching Maven version found"),
@@ -442,6 +547,7 @@ async fn resolve_latest_maven(
                 loader_versions: LoaderVersions::default(),
                 coordinates: None,
                 source: source.to_string(),
+                changelog: None,
                 error: None,
             },
             None => dependency_error(id, kind, source, "no Maven version found"),
@@ -470,6 +576,7 @@ async fn resolve_loom(_minecraft: &str, config: &UpstreamConfig) -> DependencyIt
                     },
                     coordinates: None,
                     source: "https://maven.fabricmc.net/net/fabricmc/fabric-loom/".to_string(),
+                    changelog: None,
                     error: None,
                 },
                 None => dependency_error(
@@ -499,6 +606,7 @@ struct ModrinthVersion {
     version_number: String,
     date_published: String,
     loaders: Vec<String>,
+    changelog: Option<String>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -566,6 +674,12 @@ async fn resolve_modrinth_project(
             latest.version_number
         )),
         source,
+        changelog: latest
+            .changelog
+            .as_deref()
+            .map(str::trim)
+            .filter(|changelog| !changelog.is_empty())
+            .map(str::to_string),
         error: None,
     }
 }
@@ -584,6 +698,7 @@ fn dependency_error(
         loader_versions: LoaderVersions::default(),
         coordinates: None,
         source: source.to_string(),
+        changelog: None,
         error: Some(error.into()),
     }
 }
@@ -597,6 +712,7 @@ fn dependency_unavailable(id: &str, kind: &str, source: &str) -> DependencyItem 
         loader_versions: LoaderVersions::default(),
         coordinates: None,
         source: source.to_string(),
+        changelog: None,
         error: None,
     }
 }
@@ -703,5 +819,45 @@ mod tests {
         assert!(is_unobfuscated_minecraft("26.1.2"));
         assert!(is_unobfuscated_minecraft("26.2-pre-1"));
         assert!(is_unobfuscated_minecraft("27.0"));
+    }
+
+    #[test]
+    fn extracts_forge_and_neoforge_changelog_entries() {
+        let forge =
+            "65.1\n====\n - 65.1.3 Fixed axe scraping (#10880)\n - 65.1.2 Added tooltip context\n";
+        assert_eq!(
+            changelog_entry(forge, "65.1.3").as_deref(),
+            Some("Fixed axe scraping (#10880)")
+        );
+
+        let neoforge =
+            " - `26.2.0.72` Mark registries as synced (#3438)\n - `26.2.0.71` Fix boat spawning\n";
+        assert_eq!(
+            changelog_entry(neoforge, "26.2.0.72").as_deref(),
+            Some("Mark registries as synced (#3438)")
+        );
+
+        let legacy_neoforge =
+            " - `47.1.106` Backport ShieldBlockEvent fix (#1031)\n - `47.1.105` Earlier change\n";
+        assert_eq!(
+            changelog_entry(legacy_neoforge, "47.1.106").as_deref(),
+            Some("Backport ShieldBlockEvent fix (#1031)")
+        );
+    }
+
+    #[test]
+    fn keeps_changelog_explanation_but_drops_authorship_trailers() {
+        let changelog = " - `26.2.0.8-beta` Send initial channels (#3277)\n   \n   This fixes a race condition.\n   \n   Co-authored-by: Example <example@example.com>\n - `26.2.0.7-beta` Earlier change\n";
+        assert_eq!(
+            changelog_entry(changelog, "26.2.0.8-beta").as_deref(),
+            Some("Send initial channels (#3277)\nThis fixes a race condition.")
+        );
+    }
+
+    #[test]
+    fn missing_changelog_entries_are_absent() {
+        let changelog = " - `26.2.0.71` Fix boat spawning\n";
+        assert_eq!(changelog_entry(changelog, "26.2.0.72"), None);
+        assert_eq!(changelog_entry("", "26.2.0.72"), None);
     }
 }

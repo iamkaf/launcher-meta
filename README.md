@@ -259,6 +259,7 @@ Dependency items include:
 | `loader_versions` | Loader-specific mod versions |
 | `coordinates` | Maven coordinate, or `null` |
 | `source` | Upstream source URL |
+| `changelog` | Release changelog, or `null` when the source has no dependable per-version notes |
 | `error` | Present when `status` is `error` |
 
 ```sh
@@ -285,7 +286,8 @@ Example response:
           "fabric": "0.16.14"
         },
         "coordinates": "net.fabricmc:fabric-loader:0.16.14",
-        "source": "https://meta.fabricmc.net/v2/versions/loader/1.21.4"
+        "source": "https://meta.fabricmc.net/v2/versions/loader/1.21.4",
+        "changelog": null
       },
       {
         "id": "fabric-api",
@@ -298,7 +300,8 @@ Example response:
           "fabric": "0.110.5+1.21.4"
         },
         "coordinates": "maven.modrinth:fabric-api:0.110.5+1.21.4",
-        "source": "https://modrinth.com/mod/fabric-api"
+        "source": "https://modrinth.com/mod/fabric-api",
+        "changelog": "- Fix a registry sync issue"
       },
       {
         "id": "bad-mod",
@@ -312,6 +315,7 @@ Example response:
         },
         "coordinates": null,
         "source": "https://modrinth.com/mod/bad-mod",
+        "changelog": null,
         "error": "upstream returned HTTP 404"
       }
     ]

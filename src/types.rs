@@ -35,6 +35,7 @@ pub struct DependencyItem {
     pub loader_versions: LoaderVersions,
     pub coordinates: Option<String>,
     pub source: String,
+    pub changelog: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

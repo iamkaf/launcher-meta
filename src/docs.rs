@@ -286,6 +286,7 @@ pub fn api_docs() -> Value {
                             },
                             "coordinates": "Maven coordinate or null",
                             "source": "upstream source URL",
+                            "changelog": "release changelog or null",
                             "error": "present when status is error"
                         }
                     ]
@@ -306,7 +307,8 @@ pub fn api_docs() -> Value {
                                     "fabric": "0.16.14"
                                 },
                                 "coordinates": "net.fabricmc:fabric-loader:0.16.14",
-                                "source": "https://meta.fabricmc.net/v2/versions/loader/1.21.4"
+                                "source": "https://meta.fabricmc.net/v2/versions/loader/1.21.4",
+                                "changelog": null
                             },
                             {
                                 "id": "fabric-api",
@@ -319,7 +321,8 @@ pub fn api_docs() -> Value {
                                     "fabric": "0.110.5+1.21.4"
                                 },
                                 "coordinates": "maven.modrinth:fabric-api:0.110.5+1.21.4",
-                                "source": "https://modrinth.com/mod/fabric-api"
+                                "source": "https://modrinth.com/mod/fabric-api",
+                                "changelog": "- Fix a registry sync issue"
                             },
                             {
                                 "id": "bad-mod",
@@ -333,6 +336,7 @@ pub fn api_docs() -> Value {
                                 },
                                 "coordinates": null,
                                 "source": "https://modrinth.com/mod/bad-mod",
+                                "changelog": null,
                                 "error": "upstream returned HTTP 404"
                             }
                         ]

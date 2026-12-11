@@ -604,9 +604,28 @@ struct ModrinthProject {
 #[derive(Debug, Deserialize)]
 struct ModrinthVersion {
     version_number: String,
+    version_type: ModrinthVersionType,
     date_published: String,
     loaders: Vec<String>,
     changelog: Option<String>,
+}
+
+/// Ordered by preference: a release beats any beta, a beta beats any alpha.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+enum ModrinthVersionType {
+    Alpha,
+    Beta,
+    Release,
+}
+
+/// The newest version of the most stable channel. Modrinth tags pre-release builds with the
+/// release they precede (Fabric API's 26.4.1 beta also lists 26.4), so newest alone can pick a
+/// beta over a release for the same Minecraft version.
+fn preferred_modrinth_version<'a>(
+    versions: impl Iterator<Item = &'a ModrinthVersion>,
+) -> Option<&'a ModrinthVersion> {
+    versions.max_by_key(|version| (version.version_type, &version.date_published))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -634,20 +653,17 @@ async fn resolve_modrinth_project(
         Ok(versions) => versions,
         Err(error) => return dependency_error(project, "mod", &source, error.to_string()),
     };
-    let Some(latest) = versions
-        .iter()
-        .max_by_key(|version| &version.date_published)
-    else {
+    let Some(latest) = preferred_modrinth_version(versions.iter()) else {
         return dependency_unavailable(project, "mod", &source);
     };
 
     let mut loader_versions = LoaderVersions::default();
     for loader in ["forge", "neoforge", "fabric"] {
-        if let Some(version) = versions
-            .iter()
-            .filter(|version| version.loaders.iter().any(|candidate| candidate == loader))
-            .max_by_key(|version| &version.date_published)
-        {
+        if let Some(version) = preferred_modrinth_version(
+            versions
+                .iter()
+                .filter(|version| version.loaders.iter().any(|candidate| candidate == loader)),
+        ) {
             match loader {
                 "forge" => loader_versions.forge = Some(version.version_number.clone()),
                 "neoforge" => loader_versions.neoforge = Some(version.version_number.clone()),
@@ -760,6 +776,33 @@ pub fn compatibility_nulls(mods: &[String], minecraft_versions: &[String]) -> Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modrinth_release_beats_newer_beta() {
+        let versions: Vec<ModrinthVersion> = serde_json::from_str(
+            r#"[
+                {"version_number": "0.169.3+26.4.1", "version_type": "beta", "date_published": "2026-12-10T13:31:00Z", "loaders": ["fabric"], "changelog": null},
+                {"version_number": "0.169.3+26.4", "version_type": "release", "date_published": "2026-12-09T13:07:00Z", "loaders": ["fabric"], "changelog": null},
+                {"version_number": "0.169.2+26.4", "version_type": "release", "date_published": "2026-12-07T14:34:00Z", "loaders": ["fabric"], "changelog": null}
+            ]"#,
+        )
+        .unwrap();
+        let preferred = preferred_modrinth_version(versions.iter()).unwrap();
+        assert_eq!(preferred.version_number, "0.169.3+26.4");
+    }
+
+    #[test]
+    fn modrinth_newest_beta_when_no_release() {
+        let versions: Vec<ModrinthVersion> = serde_json::from_str(
+            r#"[
+                {"version_number": "22.0.0-rc.1", "version_type": "beta", "date_published": "2026-12-09T00:00:00Z", "loaders": ["fabric"], "changelog": null},
+                {"version_number": "22.0.0-beta.3", "version_type": "beta", "date_published": "2026-12-01T00:00:00Z", "loaders": ["fabric"], "changelog": null}
+            ]"#,
+        )
+        .unwrap();
+        let preferred = preferred_modrinth_version(versions.iter()).unwrap();
+        assert_eq!(preferred.version_number, "22.0.0-rc.1");
+    }
 
     #[test]
     fn partial_failure_serializes_as_error_item() {
